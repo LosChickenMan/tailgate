@@ -1,0 +1,29 @@
+# TailGate integration for the EXISTING host-level Caddy service.
+#
+# Before applying:
+#   1. Back up /etc/caddy/Caddyfile.
+#   2. Ensure TailGate is running on 127.0.0.1:18084 and :18085.
+#   3. Replace the bind addresses below with the current addresses on your host.
+#   4. Merge this into the existing Caddyfile; do not create a second Caddy.
+#
+# The on-demand ask endpoint approves only enabled domains registered in TailGate.
+# It does not perform DNS queries, so it stays fast during a TLS handshake.
+
+{
+    on_demand_tls {
+        ask http://127.0.0.1:18085/api/v1/caddy/ask
+    }
+}
+
+http:// {
+    bind 192.168.1.85 [2a02:6b6f:e5e1:8b00:d095:535:b853:5f34]
+    redir https://{host}{uri} permanent
+}
+
+https:// {
+    bind 192.168.1.85 [2a02:6b6f:e5e1:8b00:d095:535:b853:5f34]
+    tls {
+        on_demand
+    }
+    reverse_proxy 127.0.0.1:18084
+}
