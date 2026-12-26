@@ -51,14 +51,30 @@ func main() {
 		os.Exit(1)
 	}
 
-	proxyServer := &http.Server{
-		Addr:              config.ProxyAddr(),
-		Handler:           proxy.NewHandler(routeStore, logger),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       90 * time.Second,
-		// No WriteTimeout: proxied responses can be streamed and WebSockets
-		// must not be cut off by a short server-side deadline.
+	proxyHandler := proxy.NewHandler(routeStore, logger)
+
+	makeProxyServer := func(address string) *http.Server {
+		return &http.Server{
+			Addr:              address,
+			Handler:           proxyHandler,
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       90 * time.Second,
+			// No WriteTimeout: proxied responses can be streamed and WebSockets
+			// must not be cut off by a short server-side deadline.
+		}
 	}
+
+	proxyServers := []*http.Server{makeProxyServer(config.ProxyAddr())}
+	tailscaleProxyAddr := config.TailscaleProxyAddr()
+
+	if tailscaleProxyAddr != "" {
+		if err := ensureTailscaleAddress(tailscaleProxyAddr); err != nil {
+			logger.Error("unsafe Tailscale proxy listen address", "error", err)
+			os.Exit(1)
+		}
+		proxyServers = append(proxyServers, makeProxyServer(tailscaleProxyAddr))
+	}
+
 	adminServer := &http.Server{
 		Addr:              config.AdminAddr(),
 		Handler:           api.NewServer(routeStore, logger).Handler(),
@@ -68,14 +84,23 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	errCh := make(chan error, 2)
-	go serve("proxy", proxyServer, logger, errCh)
+	errCh := make(chan error, len(proxyServers)+1)
+
+	for i, server := range proxyServers {
+		name := "proxy"
+		if i > 0 {
+			name = "tailscale-proxy"
+		}
+		go serve(name, server, logger, errCh)
+	}
+
 	go serve("admin", adminServer, logger, errCh)
 
 	logger.Info("TailGate started",
 		"version", version,
 		"base_domain", routeStore.BaseDomain(),
-		"proxy_listen", proxyServer.Addr,
+		"proxy_listen", proxyServers[0].Addr,
+		"tailscale_proxy_listen", tailscaleProxyAddr,
 		"admin_listen", adminServer.Addr,
 		"routes", len(routeStore.List()),
 		"config", configPath,
@@ -94,7 +119,9 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = proxyServer.Shutdown(shutdownCtx)
+	for _, server := range proxyServers {
+		_ = server.Shutdown(shutdownCtx)
+	}
 	_ = adminServer.Shutdown(shutdownCtx)
 	logger.Info("TailGate stopped")
 }
@@ -122,6 +149,47 @@ func ensureLoopback(address string) error {
 		return fmt.Errorf("%q must bind to localhost/127.0.0.1/::1; TailGate listeners must not be public", address)
 	}
 	return nil
+}
+
+// ensureTailscaleAddress only permits binding to an IP currently
+// assigned to the host's tailscale0 interface.
+func ensureTailscaleAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("%q must be host:port: %w", address, err)
+	}
+
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("%q must contain a literal Tailscale IP", address)
+	}
+
+	iface, err := net.InterfaceByName("tailscale0")
+	if err != nil {
+		return fmt.Errorf("cannot find tailscale0 interface: %w", err)
+	}
+
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return fmt.Errorf("cannot inspect tailscale0 addresses: %w", err)
+	}
+
+	for _, addr := range addrs {
+		var candidate net.IP
+
+		switch value := addr.(type) {
+		case *net.IPNet:
+			candidate = value.IP
+		case *net.IPAddr:
+			candidate = value.IP
+		}
+
+		if candidate != nil && candidate.Equal(ip) {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("%q is not assigned to tailscale0; refusing to bind", address)
 }
 
 func healthcheck() error {

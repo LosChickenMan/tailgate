@@ -28,6 +28,10 @@ func ProxyAddr() string {
 	return envOr("TAILGATE_PROXY_ADDR", DefaultProxyAddr)
 }
 
+func TailscaleProxyAddr() string {
+	return strings.TrimSpace(os.Getenv("TAILGATE_TAILSCALE_PROXY_ADDR"))
+}
+
 func AdminAddr() string {
 	return envOr("TAILGATE_ADMIN_ADDR", DefaultAdminAddr)
 }

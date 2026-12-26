@@ -1,0 +1,17 @@
+{
+  "base_domain": "choudhuryhomeserver.dedyn.io",
+  "routes": [
+    {
+      "domain": "portfolio.choudhuryhomeserver.dedyn.io",
+      "upstream": "http://127.0.0.1:18081",
+      "description": "Public developer portfolio",
+      "enabled": true
+    },
+    {
+      "domain": "grafana.choudhuryhomeserver.dedyn.io",
+      "upstream": "http://100.83.26.116:3000",
+      "description": "Grafana dashboard — enable only after reviewing its authentication",
+      "enabled": false
+    }
+  ]
+}
